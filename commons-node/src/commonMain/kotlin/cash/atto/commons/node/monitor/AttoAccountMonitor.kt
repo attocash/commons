@@ -5,23 +5,16 @@ import cash.atto.commons.AttoAddress
 import cash.atto.commons.AttoAmount
 import cash.atto.commons.AttoReceivable
 import cash.atto.commons.node.AttoNodeClient
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.time.Duration.Companion.seconds
-
-private val logger = KotlinLogging.logger {}
-private val RETRY_DELAY = 10.seconds
 
 class AttoAccountMonitor internal constructor(
     internal val client: AttoNodeClient,
@@ -51,40 +44,40 @@ class AttoAccountMonitor internal constructor(
 
     fun membershipFlow(): Flow<Set<AttoAddress>> = state.membershipFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun accountStream(): Flow<AttoAccount> {
-        return membershipFlow()
-            .flatMapLatest { addresses ->
-                if (addresses.isEmpty()) {
-                    return@flatMapLatest emptyFlow()
-                }
-                val ownedAccounts =
+        val accounts =
+            if (client.supportsSubscriptionUpdates) {
+                reconnectMonitorStream(retryFailures = true) { client.accountStream(membershipFlow()) }
+            } else {
+                streamForMembers(retryFailures = true) { addresses ->
                     client
                         .accountStream(addresses)
-                        .filter {
-                            it.address in addresses
-                        }
-
-                return@flatMapLatest ownedAccounts.retryWhen { e, _ ->
-                    logger.warn(e) { "Failed to stream accounts. Retrying in $RETRY_DELAY..." }
-                    delay(RETRY_DELAY)
-                    true
+                        .filter { it.address in addresses }
                 }
             }
+        return accounts.filter { isMonitored(it.address) }
+    }
+
+    fun receivableStream(minAmount: AttoAmount = AttoAmount.MIN): Flow<AttoReceivable> {
+        val receivables =
+            if (client.supportsSubscriptionUpdates) {
+                reconnectMonitorStream(retryFailures = false) { client.receivableStream(membershipFlow(), minAmount) }
+            } else {
+                streamForMembers(retryFailures = false) { addresses ->
+                    client.receivableStream(addresses, minAmount).filter { it.receiverAddress in addresses }
+                }
+            }
+        return receivables.filter { isMonitored(it.receiverAddress) }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun receivableStream(minAmount: AttoAmount = AttoAmount.MIN): Flow<AttoReceivable> {
-        return membershipFlow()
-            .flatMapLatest { addresses ->
-                if (addresses.isEmpty()) {
-                    return@flatMapLatest emptyFlow()
-                }
-                return@flatMapLatest client.receivableStream(addresses, minAmount).filter {
-                    it.receiverAddress in addresses
-                }
-            }
-    }
+    private fun <T> streamForMembers(
+        retryFailures: Boolean,
+        subscribe: (Set<AttoAddress>) -> Flow<T>,
+    ): Flow<T> =
+        membershipFlow().flatMapLatest { addresses ->
+            if (addresses.isEmpty()) emptyFlow() else reconnectMonitorStream(retryFailures) { subscribe(addresses) }
+        }
 
     private class State {
         private val mutex = Mutex()

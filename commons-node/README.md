@@ -18,7 +18,7 @@ See the [remote client guide](../commons-node-remote/README.md#javascript) for a
 
 ## Track accounts in Kotlin
 
-This example also needs `cash.atto:commons-node-remote:<version>`, a reachable node, and an address to monitor. Pass the node URL and address as command-line arguments. `collect` keeps running until the stream completes, fails, or the coroutine is cancelled.
+This example also needs `cash.atto:commons-node-remote:<version>`, a reachable node, and an address to monitor. Pass the node URL and address as command-line arguments. Cancel the collecting coroutine to stop the monitor.
 
 ```kotlin
 import cash.atto.commons.AttoAddress
@@ -42,7 +42,7 @@ suspend fun main(args: Array<String>) {
 }
 ```
 
-`monitor(address)` and `monitor(addresses)` add membership; `stopMonitoring(address)` removes it. Membership changes restart streams for the new set, and emitted values are filtered to that set. `getAccount(address)` requires the address to be monitored; `getAccounts()` fetches snapshots for all members. `receivableStream(minAmount)` emits receivables for monitored receiver addresses.
+`monitor(address)` and `monitor(addresses)` add membership; `stopMonitoring(address)` removes it. Clients that support subscription updates change membership in place; other clients restart streams for the new set. Emitted values are filtered to that set. `getAccount(address)` requires the address to be monitored; `getAccounts()` fetches snapshots for all members. `receivableStream(minAmount)` emits receivables for monitored receiver addresses.
 
 ## Resume from acknowledged heights
 
@@ -63,13 +63,15 @@ transactions.stream().collect { message ->
 
 Use `toAccountEntryMonitor` for the same pattern with account entries. A suspending height provider can load an initial height for each address.
 
-Account streams and height monitors retry stream failures after ten seconds; the receivable monitor forwards failures to its collector. Normal stream completion does not trigger reconnection.
+Account, receivable, transaction and account-entry monitors reconnect after ten seconds if the upstream stream ends normally. Reconnects use the current membership and preserve the receivable minimum amount and acknowledged heights. Account and height monitors also retry upstream failures. The receivable monitor forwards failures to its collector.
+
+On HTTP, a membership change cancels a pending reconnect and starts a stream for the new set if it has members. WebSocket monitors send membership changes in place while connected. Cancelling collection stops reconnects on either transport. Explicit finite-range queries on the raw client complete at the end of their range.
 
 ## Async subscriptions
 
 `AttoNodeClientAsync` and async monitor builders expose callback subscriptions that return an `AttoJob`. Cancel the job to stop one subscription; close the client or monitor to cancel its owned subscriptions. On JavaScript, one-shot operations return promises; JVM wrappers use `CompletableFuture`.
 
-The completion callback is named `onCancel` and accepts `Throwable?`: failures are passed through unchanged, while normal completion and cancellation report `null`. See [subscription migration notes](../MIGRATION.md#subscription-completion) when updating typed callbacks.
+The completion callback is named `onCancel` and accepts `Throwable?`: failures are passed through unchanged, while normal completion and cancellation report `null`. Typed callbacks that used `Exception?` must accept `Throwable?`.
 
 For the full operation set, see [AttoNodeOperations](src/commonMain/kotlin/cash/atto/commons/node/AttoNodeOperations.kt). See [monitor filtering tests](src/commonTest/kotlin/cash/atto/commons/node/monitor/AttoMonitorFilteringTest.kt) and the [wallet guide](../commons-wallet/README.md) for related flows.
 

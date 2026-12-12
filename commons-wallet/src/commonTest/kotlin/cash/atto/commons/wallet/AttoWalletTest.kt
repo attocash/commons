@@ -6,10 +6,13 @@ import cash.atto.commons.AttoAmount
 import cash.atto.commons.AttoMnemonic
 import cash.atto.commons.AttoPublicKey
 import cash.atto.commons.AttoSendBlock
+import cash.atto.commons.AttoTransaction
 import cash.atto.commons.AttoUnit
 import cash.atto.commons.node.AttoNodeClient
 import cash.atto.commons.node.AttoNodeMock
+import cash.atto.commons.node.AttoNodeMockConfiguration
 import cash.atto.commons.node.AttoWorkerMock
+import cash.atto.commons.node.createGenesis
 import cash.atto.commons.node.monitor.createAccountMonitor
 import cash.atto.commons.node.monitor.toAccountEntryMonitor
 import cash.atto.commons.node.monitor.toTransactionMonitor
@@ -31,6 +34,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
+internal expect fun testNodeImage(): String?
+
 class AttoWalletTest {
     @Test
     fun test() =
@@ -42,7 +47,10 @@ class AttoWalletTest {
             val accountIndex3 = 3U.toAttoIndex()
             val privateKey = seed.toPrivateKey(genesisAccountIndex)
 
-            val node = AttoNodeMock.create(privateKey)
+            val node =
+                testNodeImage()?.takeIf { it.isNotBlank() }?.let { image ->
+                    AttoNodeMock.create(AttoNodeMockConfiguration(AttoTransaction.createGenesis(privateKey), privateKey, image = image))
+                } ?: AttoNodeMock.create(privateKey)
             val workServer = AttoWorkerMock.create()
 
             try {

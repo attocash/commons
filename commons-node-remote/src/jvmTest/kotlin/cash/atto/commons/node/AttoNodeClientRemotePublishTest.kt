@@ -31,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class AttoNodeClientRemotePublishTest {
     private val address = AttoAddress(AttoAlgorithm.V1, AttoPublicKey(ByteArray(32) { 1 }))
@@ -50,6 +51,35 @@ class AttoNodeClientRemotePublishTest {
             AttoSignature(ByteArray(64)),
             AttoWork(ByteArray(8)),
         )
+
+    @Test
+    fun `publication uses HTTP with headers and matching NDJSON confirmation in both modes`(): Unit =
+        runBlocking {
+            // Given
+            for (mode in AttoNodeStreamTransport.entries) {
+                val requests = CopyOnWriteArrayList<String>()
+                val authorization = CompletableDeferred<String>()
+                val acceptedTypes = CompletableDeferred<String>()
+                val body = CompletableDeferred<String>()
+                withServer({ exchange ->
+                    requests += "${exchange.requestMethod} ${exchange.requestURI}"
+                    authorization.complete(exchange.requestHeaders.getFirst("Authorization"))
+                    acceptedTypes.complete(exchange.requestHeaders.getFirst("Accept"))
+                    body.complete(exchange.requestBody.readBytes().toString(Charsets.UTF_8))
+                    respond(exchange, 200, "\n \t\n${transaction.toJson()}\n")
+                }) { baseUrl ->
+                    val client = AttoNodeClient.remote(baseUrl, mode) { mapOf("Authorization" to "Bearer test") }
+                    // When
+                    client.publish(transaction)
+                    client.publish(transaction, deduplicate = true)
+                    // Then
+                    assertEquals("Bearer test", authorization.await())
+                    assertTrue("application/x-ndjson" in acceptedTypes.await().split(','))
+                    assertEquals(transaction, AttoTransaction.fromJson(body.await()))
+                    assertEquals(listOf("POST /prefix/v2/transactions", "POST /prefix/v2/transactions?deduplicate=true"), requests.toList())
+                }
+            }
+        }
 
     @Test
     fun `publication preserves the default route and opts into deduplication including Java overloads`(): Unit =
@@ -79,11 +109,11 @@ class AttoNodeClientRemotePublishTest {
                     // Then
                     assertEquals(
                         listOf(
-                            "POST /prefix/transactions/stream",
-                            "POST /prefix/transactions/stream",
-                            "POST /prefix/transactions/stream?deduplicate=true",
-                            "POST /prefix/transactions/stream",
-                            "POST /prefix/transactions/stream?deduplicate=true",
+                            "POST /prefix/v2/transactions",
+                            "POST /prefix/v2/transactions",
+                            "POST /prefix/v2/transactions?deduplicate=true",
+                            "POST /prefix/v2/transactions",
+                            "POST /prefix/v2/transactions?deduplicate=true",
                         ),
                         requests.toList(),
                     )
@@ -96,27 +126,63 @@ class AttoNodeClientRemotePublishTest {
         }
 
     @Test
-    fun `deduplicated publication rejects HTTP errors and another transaction acknowledgement without retrying`(): Unit =
+    fun `publication rejects HTTP errors and mismatched hashes without another request in both modes`(): Unit =
         runBlocking {
             // Given
             val other = transaction.copy(block = (transaction.block as AttoSendBlock).copy(height = AttoHeight(3UL)))
-            for (status in listOf(400, 404, 429, 503, 200)) {
-                val requests = CopyOnWriteArrayList<String>()
-                withServer({ exchange ->
-                    requests += "${exchange.requestMethod} ${exchange.requestURI}"
-                    respond(exchange, status, other.toJson() + "\n")
-                }) { baseUrl ->
-                    val client = AttoNodeClient.remote(baseUrl)
-                    // When
-                    val failure = assertFailsWith<Exception> { client.publish(transaction, true) }
-                    // Then
-                    if (status == 200) {
-                        assertTrue(failure is AttoNodePublishMismatchException)
-                    } else {
-                        assertEquals(status, failure.httpStatusCodeOrNull())
+            for (mode in AttoNodeStreamTransport.entries) {
+                for (deduplicate in listOf(false, true)) {
+                    val expectedPath = if (deduplicate) "/prefix/v2/transactions?deduplicate=true" else "/prefix/v2/transactions"
+                    for (status in listOf(400, 404, 429, 500, 503, 200)) {
+                        val requests = CopyOnWriteArrayList<String>()
+                        withServer({ exchange ->
+                            requests += "${exchange.requestMethod} ${exchange.requestURI}"
+                            respond(exchange, status, other.toJson() + "\n")
+                        }) { baseUrl ->
+                            val client = AttoNodeClient.remote(baseUrl, mode)
+                            // When
+                            val failure = assertFailsWith<Exception> { client.publish(transaction, deduplicate) }
+                            // Then
+                            if (status == 200) {
+                                assertTrue(failure is AttoNodePublishMismatchException)
+                            } else {
+                                assertEquals(status, failure.httpStatusCodeOrNull())
+                            }
+                            assertEquals(listOf("POST $expectedPath"), requests.toList())
+                        }
                     }
-                    assertEquals(listOf("POST /prefix/transactions/stream?deduplicate=true"), requests.toList())
                 }
+            }
+        }
+
+    @Test
+    fun `cancelling publication closes its HTTP response in WebSocket mode`(): Unit =
+        runBlocking {
+            // Given
+            val started = CompletableDeferred<Unit>()
+            val closed = CompletableDeferred<Unit>()
+            withServer({ exchange ->
+                exchange.requestBody.readBytes()
+                exchange.responseHeaders.add("Content-Type", "application/x-ndjson")
+                exchange.sendResponseHeaders(200, 0)
+                started.complete(Unit)
+                try {
+                    while (true) {
+                        exchange.responseBody.write('\n'.code)
+                        exchange.responseBody.flush()
+                        Thread.sleep(20)
+                    }
+                } catch (_: Exception) {
+                    closed.complete(Unit)
+                }
+            }) { baseUrl ->
+                val client = AttoNodeClient.remote(baseUrl, AttoNodeStreamTransport.WEBSOCKET)
+                val publishing = launch { client.publish(transaction) }
+                withTimeout(5.seconds) { started.await() }
+                // When
+                publishing.cancelAndJoin()
+                // Then
+                withTimeout(5.seconds) { closed.await() }
             }
         }
 
@@ -149,6 +215,38 @@ class AttoNodeClientRemotePublishTest {
                 publishing.cancelAndJoin()
                 // Then
                 withTimeout(5.seconds) { closed.await() }
+            }
+        }
+
+    @Test
+    fun `HTTP publication deadline remains one minute despite heartbeats in WebSocket mode`(): Unit =
+        runBlocking {
+            // Given
+            val requests = CopyOnWriteArrayList<String>()
+            withServer({ exchange ->
+                requests += "${exchange.requestMethod} ${exchange.requestURI}"
+                exchange.requestBody.readBytes()
+                exchange.responseHeaders.add("Content-Type", "application/x-ndjson")
+                exchange.sendResponseHeaders(200, 0)
+                try {
+                    while (true) {
+                        exchange.responseBody.write('\n'.code)
+                        exchange.responseBody.flush()
+                        Thread.sleep(100)
+                    }
+                } catch (_: Exception) {
+                    // The deadline closes the response while heartbeats are still arriving.
+                }
+            }) { baseUrl ->
+                val client = AttoNodeClient.remote(baseUrl, AttoNodeStreamTransport.WEBSOCKET)
+                val started = TimeSource.Monotonic.markNow()
+                // When
+                val failure = withTimeout(70.seconds) { assertFailsWith<Exception> { client.publish(transaction) } }
+                // Then
+                assertTrue(started.elapsedNow() >= 59.seconds)
+                assertTrue(started.elapsedNow() < 65.seconds)
+                assertTrue(failure.stackTraceToString().contains("timeout", ignoreCase = true))
+                assertEquals(listOf("POST /prefix/v2/transactions"), requests.toList())
             }
         }
 

@@ -42,7 +42,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
@@ -59,12 +59,21 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: |
+            17
+            25
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - run: |
-          ./gradlew --info --no-daemon ktlintCheck allTests --stacktrace
+      - name: Build a local Node image against this Commons checkout
+        uses: attocash/node/.github/actions/test-image@8ed1e97abf9c71a34928f82f816b42a968c03237
+        with:
+          commons-path: ${{ github.workspace }}
+
+      - name: Test Commons
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: ./gradlew --info --no-daemon ktlintCheck allTests --stacktrace
 
   npm-snapshot:
     runs-on: ubuntu-latest
