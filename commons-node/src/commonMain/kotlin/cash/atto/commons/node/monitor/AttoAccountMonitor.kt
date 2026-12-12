@@ -11,10 +11,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -75,15 +77,15 @@ class AttoAccountMonitor internal constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun receivableStream(minAmount: AttoAmount = AttoAmount.MIN): Flow<AttoReceivable> {
-        return membershipFlow()
-            .flatMapLatest { addresses ->
-                if (addresses.isEmpty()) {
-                    return@flatMapLatest emptyFlow()
-                }
-                return@flatMapLatest client.receivableStream(addresses, minAmount).filter {
-                    it.receiverAddress in addresses
-                }
+        return membershipFlow().transformLatest { addresses ->
+            if (addresses.isEmpty()) return@transformLatest
+
+            while (true) {
+                emitAll(client.receivableStream(addresses, minAmount).filter { it.receiverAddress in addresses })
+                // A clean end would otherwise leave the monitor waiting for a membership change.
+                delay(RETRY_DELAY)
             }
+        }
     }
 
     private class State {

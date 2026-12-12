@@ -63,7 +63,7 @@ transactions.stream().collect { message ->
 
 Use `toAccountEntryMonitor` for the same pattern with account entries. A suspending height provider can load an initial height for each address.
 
-Account streams and height monitors retry stream failures after ten seconds; the receivable monitor forwards failures to its collector. Normal stream completion does not trigger reconnection.
+Account streams and height monitors retry failures after ten seconds and wait for a membership change after normal completion. The receivable monitor forwards failures to its collector. When a receivable stream ends normally, the monitor reconnects after ten seconds with the same addresses and minimum amount. Changing membership or cancelling collection cancels the pending reconnect.
 
 ## Async subscriptions
 
