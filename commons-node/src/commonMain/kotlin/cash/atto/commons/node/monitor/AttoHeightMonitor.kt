@@ -6,11 +6,8 @@ import cash.atto.commons.AttoHeight
 import cash.atto.commons.HeightSupport
 import cash.atto.commons.node.AccountHeightSearch
 import cash.atto.commons.node.HeightSearch
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
@@ -18,11 +15,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.seconds
-
-private val logger = KotlinLogging.logger {}
-private val RETRY_DELAY = 10.seconds
 
 abstract class AttoHeightMonitor<T> internal constructor(
     private val accountMonitor: AttoAccountMonitor,
@@ -60,30 +52,22 @@ abstract class AttoHeightMonitor<T> internal constructor(
                         return@flatMapLatest retryingStream(addresses)
                     }
             }
-        return values.map {
-            val address = it.address
-            val height = it.height
-            Message(it) {
-                mutex.withLock {
-                    heightMap[AttoAddress(address.algorithm, address.publicKey)] = height
+        return values
+            .filter { accountMonitor.isMonitored(it.address) }
+            .map {
+                val address = it.address
+                val height = it.height
+                Message(it) {
+                    mutex.withLock {
+                        heightMap[AttoAddress(address.algorithm, address.publicKey)] = height
+                    }
                 }
             }
-        }
     }
 
     private fun retryingDynamicStream(): Flow<T> =
-        flow {
-            while (true) {
-                try {
-                    emitAll(stream(dynamicSearches()).filter { accountMonitor.isMonitored(it.address) })
-                    return@flow
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger.warn(e) { "Failed to stream monitor values. Retrying in $RETRY_DELAY..." }
-                    delay(RETRY_DELAY)
-                }
-            }
+        reconnectMonitorStream(retryFailures = true) {
+            stream(dynamicSearches())
         }
 
     private fun dynamicSearches(): Flow<HeightSearch> =
@@ -106,19 +90,9 @@ abstract class AttoHeightMonitor<T> internal constructor(
         }
 
     private fun retryingStream(addresses: Set<AttoAddress>): Flow<T> =
-        flow {
-            while (true) {
-                val search = searchFor(addresses)
-                try {
-                    emitAll(stream(search).filter { it.address in addresses })
-                    return@flow
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger.warn(e) { "Failed to stream monitor values. Retrying in $RETRY_DELAY..." }
-                    delay(RETRY_DELAY)
-                }
-            }
+        reconnectMonitorStream(retryFailures = true) {
+            val search = searchFor(addresses)
+            stream(search).filter { it.address in addresses }
         }
 
     private suspend fun searchFor(addresses: Set<AttoAddress>): HeightSearch =

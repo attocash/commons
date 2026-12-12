@@ -68,21 +68,23 @@ class AttoSpringDocOpenApiAutoConfiguration {
                     putOrReplace(clazz, schema)
                 }
 
+                val declaresBlock = findSchema(AttoBlock::class) != null
                 val attoBlock =
                     ensureSchema(AttoBlock::class) { ComposedSchema().description("Base type for all block variants") }
 
-                AttoSerializedModelSchemas(schemas).customize()
+                AttoSerializedModelSchemas(schemas).customize(declaresBlock)
 
                 attoBlock.discriminator =
                     Discriminator()
                         .propertyName("type")
                         .mapping(
                             mapOf(
-                                "SEND" to "#/components/schemas/${AttoSendBlock::class.simpleName}",
-                                "RECEIVE" to "#/components/schemas/${AttoReceiveBlock::class.simpleName}",
-                                "OPEN" to "#/components/schemas/${AttoOpenBlock::class.simpleName}",
-                                "CHANGE" to "#/components/schemas/${AttoChangeBlock::class.simpleName}",
-                            ),
+                                "SEND" to AttoSendBlock::class,
+                                "RECEIVE" to AttoReceiveBlock::class,
+                                "OPEN" to AttoOpenBlock::class,
+                                "CHANGE" to AttoChangeBlock::class,
+                            ).filterValues { type -> findSchema(type) != null }
+                                .mapValues { (_, type) -> "#/components/schemas/${type.simpleName}" },
                         )
 
                 findSchema(AttoSendBlock::class)?.let { s ->

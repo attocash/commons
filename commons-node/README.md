@@ -18,7 +18,7 @@ See the [remote client guide](../commons-node-remote/README.md#javascript) for a
 
 ## Track accounts in Kotlin
 
-This example also needs `cash.atto:commons-node-remote:<version>`, a reachable node, and an address to monitor. Pass the node URL and address as command-line arguments. `collect` keeps running until the stream completes, fails, or the coroutine is cancelled.
+This example also needs `cash.atto:commons-node-remote:<version>`, a reachable node, and an address to monitor. Pass the node URL and address as command-line arguments. Cancel the collecting coroutine to stop the monitor.
 
 ```kotlin
 import cash.atto.commons.AttoAddress
@@ -63,7 +63,9 @@ transactions.stream().collect { message ->
 
 Use `toAccountEntryMonitor` for the same pattern with account entries. A suspending height provider can load an initial height for each address.
 
-Account streams and height monitors retry stream failures after ten seconds; the receivable monitor forwards failures to its collector. Normal stream completion does not trigger reconnection.
+Account, receivable, transaction and account-entry monitors reconnect after ten seconds if the upstream stream ends normally. Reconnects use the current membership and preserve the receivable minimum amount and acknowledged heights. Account and height monitors also retry upstream failures. The receivable monitor forwards failures to its collector.
+
+On HTTP, a membership change cancels a pending reconnect and starts a stream for the new set if it has members. WebSocket monitors send membership changes in place while connected. Cancelling collection stops reconnects on either transport. Explicit finite-range queries on the raw client complete at the end of their range.
 
 ## Async subscriptions
 

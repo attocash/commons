@@ -41,6 +41,7 @@ dependencies {
 
     compileOnly("org.springframework.boot:spring-boot-autoconfigure")
 
+    annotationProcessor(platform(libs.spring.boot.dependencies))
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 
     compileOnly("org.springframework:spring-webflux")

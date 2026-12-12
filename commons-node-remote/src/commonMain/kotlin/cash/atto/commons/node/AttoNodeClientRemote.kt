@@ -242,11 +242,15 @@ private class AttoNodeClientRemote(
 
     override suspend fun now(currentTime: AttoInstant): TimeDifferenceResponse = get("instants/$currentTime")
 
-    override suspend fun publish(transaction: AttoTransaction) {
+    override suspend fun publish(
+        transaction: AttoTransaction,
+        deduplicate: Boolean,
+    ) {
+        val path = if (deduplicate) "v2/transactions?deduplicate=true" else "v2/transactions"
         val accepted =
             transport
                 .postNdjson<AttoTransaction, AttoTransaction>(
-                    "v2/transactions",
+                    path,
                     transaction,
                     AttoHttpTimeouts(
                         request = 1.minutes,

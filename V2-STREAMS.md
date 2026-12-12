@@ -85,6 +85,18 @@ their upstream protocols and its custom serializers. The writer alone does not a
 or modify OpenAPI documents. Preserve stream validation, snapshot/live handoff, persistence,
 cancellation ownership, and operation deadlines when adding aliases.
 
+## Testing before the V2 Node release
+
+Both test workflows build a runner-local image from a pinned Node revision. The Node action runs
+`bootJar` on JDK 25 with this checkout as a Gradle included build. The Commons tests run on JDK 17
+and use the resulting `ATTO_TEST_NODE_IMAGE` on JVM, Node.js and Wasm under Node.js. The action
+does not publish an image or change the default image in `commons-test`. For local wallet tests,
+set `ATTO_TEST_NODE_IMAGE` to a matching V2 image before running `./gradlew :commons-wallet:allTests`.
+
+Keep the Commons release approval pending until the server builds pass against its Maven snapshot.
+Check Signer, the released Node neighbour suite, both Gatekeeper upstream transports and their
+native binaries. Pin the released Commons version in the servers before promotion.
+
 ## Deployment and rollback
 
 The minimum compatible server is the first Node or Gatekeeper release implementing the complete v2

@@ -2,6 +2,7 @@ package cash.atto.commons.spring
 
 import cash.atto.commons.AttoAccount
 import cash.atto.commons.AttoAccountEntry
+import cash.atto.commons.AttoBlock
 import cash.atto.commons.AttoReceivable
 import cash.atto.commons.AttoTransaction
 import cash.atto.commons.AttoVote
@@ -19,6 +20,21 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 class AttoGeneratedOpenApiTest {
+    @Test
+    fun `a direct block request exposes the four variants without a transaction schema`() {
+        // Given
+        val schemas = ModelConverters.getInstance().readAll(AnnotatedType(AttoBlock::class.java)).toMutableMap()
+        val document = OpenAPI().components(Components().schemas(schemas))
+
+        // When
+        AttoSpringDocOpenApiAutoConfiguration().attoOpenApiCustomizer().customise(document)
+
+        // Then
+        assertThat(schemas).doesNotContainKey("AttoTransaction")
+        assertThat(schemas.getValue("AttoBlock").discriminator.mapping).containsOnlyKeys("SEND", "RECEIVE", "OPEN", "CHANGE")
+        assertThat(schemas.getValue("AttoSendBlock").properties).containsKeys("receiverAddress", "amount")
+    }
+
     @Test
     fun `generated canonical models match serialized records and resolve every reference`() {
         // Given

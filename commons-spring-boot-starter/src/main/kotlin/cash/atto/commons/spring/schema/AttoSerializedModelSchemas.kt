@@ -44,8 +44,10 @@ internal class AttoSerializedModelSchemas(
                 AttoVoterWeight::class to AttoVoterWeight.serializer().descriptor,
             )
 
-    fun customize() {
-        val neededModels = models.filterKeys { it in blockModels || it.simpleName in schemas }
+    fun customize(declaresBlock: Boolean) {
+        // A signer accepts blocks directly. A transaction carries one as a nested record.
+        val needsAllBlocks = declaresBlock || AttoTransaction::class.simpleName in schemas
+        val neededModels = models.filterKeys { it.simpleName in schemas || (needsAllBlocks && it in blockModels) }
         val resolved = mutableMapOf<String, Schema<*>>()
         (neededModels.keys + AttoBlock::class).forEach { model ->
             ModelConverters.getInstance().readAll(AnnotatedType(model.java)).forEach { (name, schema) ->

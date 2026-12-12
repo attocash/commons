@@ -13,6 +13,10 @@ group = "cash.atto"
 description = "Wallet utilities for deriving accounts, opening accounts, sending funds, and receiving funds."
 apply(plugin = "org.jetbrains.kotlin.npm-publish")
 
+tasks.withType<org.gradle.api.tasks.testing.AbstractTestTask>().configureEach {
+    inputs.property("nodeImage", providers.environmentVariable("ATTO_TEST_NODE_IMAGE").orElse(""))
+}
+
 repositories {
     mavenCentral()
     mavenLocal()
@@ -50,7 +54,7 @@ kotlin {
             testTask {
                 enabled = true
                 useMocha {
-                    timeout = "60000"
+                    timeout = "300000"
                     environment("MOCHA_OPTIONS", "--bail --exit")
                 }
             }

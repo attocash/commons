@@ -1,6 +1,6 @@
 # commons-node-remote
 
-Connect to an Atto node over HTTP. This module implements [AttoNodeClient](../commons-node/README.md) with account lookups, transaction publishing, clock synchronization, and NDJSON streams for accounts, receivables, transactions, and account entries.
+Connect to an Atto node over HTTP with optional WebSocket streaming. This module implements [AttoNodeClient](../commons-node/README.md) with account lookups, transaction publishing, clock synchronization, and streams for accounts, receivables, transactions, and account entries.
 
 ## Kotlin
 
@@ -34,6 +34,14 @@ val client = AttoNodeClient.remote(nodeUrl) {
     mapOf("Authorization" to "Bearer $token")
 }
 ```
+
+Use `client.publish(transaction, deduplicate = true)` to reuse a stored confirmation or pending
+publication for the same transaction hash. It sends `POST /v2/transactions?deduplicate=true` over HTTP
+with either read transport. The flag defaults to false and the query parameter is omitted in that case.
+Publication waits for a matching acknowledgement and propagates failures, which can leave its outcome
+uncertain. Different transaction hashes are separate attempts.
+Java async clients expose one- and two-argument `publish`; JavaScript uses `publish(transaction, true)`
+with an optional flag that defaults to false.
 
 Streams are Kotlin `Flow` values: collecting starts the request, and cancelling collection cancels it. This partial snippet collects receivables for `address`:
 

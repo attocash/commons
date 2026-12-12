@@ -22,14 +22,47 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.Promise
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 
 class AttoNodeClientRemoteWebSocketWebTest {
+    @Test
+    fun `Chrome JS and Wasm read typed accounts over a WebSocket`() =
+        runTest {
+            if (!isBrowser()) return@runTest
+            // Given
+            val address = AttoAddress(AttoAlgorithm.V1, AttoPublicKey(ByteArray(32) { 1 }))
+            val expected =
+                AttoAccount(
+                    address,
+                    AttoNetwork.LOCAL,
+                    0U.toAttoVersion(),
+                    AttoHeight(2UL),
+                    AttoAmount(7UL),
+                    AttoHash(ByteArray(32) { 3 }),
+                    AttoInstant.fromEpochMilliseconds(1_700_000_000_000),
+                    address,
+                )
+            val client = AttoNodeClient.remote(browserFixtureUrl(), AttoNodeStreamTransport.WEBSOCKET)
+
+            // When
+            val accounts =
+                withContext(Dispatchers.Default) {
+                    withTimeout(10.seconds) { client.accountStream(listOf(address)).toList() }
+                }
+
+            // Then
+            assertEquals(listOf(expected), accounts)
+        }
+
     @Test
     fun `publication uses HTTP with custom headers in Node JS and Wasm WebSocket mode`() =
         runTest {
@@ -60,8 +93,12 @@ class AttoNodeClientRemoteWebSocketWebTest {
                     }
                 // When
                 client.publish(transaction)
+                client.publish(transaction, deduplicate = true)
                 // Then
-                assertEquals("POST /v2/transactions Bearer test", publicationRequests(server))
+                assertEquals(
+                    "POST /v2/transactions Bearer test,POST /v2/transactions?deduplicate=true Bearer test",
+                    publicationRequests(server),
+                )
                 assertEquals(0, typedConnections(server))
             } finally {
                 stopPublicationServer(server).await()
@@ -120,6 +157,10 @@ class AttoNodeClientRemoteWebSocketWebTest {
             }
         }
 }
+
+private fun isBrowser(): Boolean = js("typeof window !== 'undefined'")
+
+private fun browserFixtureUrl(): String = js("window.location.origin + '/commons-node-remote-test'")
 
 private fun startTypedServer(accounts: String): Promise<JsAny> =
     js(
@@ -186,9 +227,11 @@ private fun stopTypedServer(server: JsAny): Promise<JsAny> =
 
 private fun isTypedNode(): Boolean = js("typeof process !== 'undefined' && process.versions != null && process.versions.node != null")
 
+// Resolve the Node built-in at runtime so the shared test source also bundles for Chrome.
 private fun startPublicationServer(): Promise<JsAny> =
     js(
-        """import('node:http').then(({createServer}) => new Promise(resolve => {
+        """new Promise(resolve => {
+    const {createServer} = process.getBuiltinModule('node:http');
     const server = createServer((request, response) => {
         server.requests.push(request.method + ' ' + request.url + ' ' + request.headers.authorization);
         let body = '';
@@ -202,7 +245,7 @@ private fun startPublicationServer(): Promise<JsAny> =
     server.requests = [];
     server.on('upgrade', (request, socket) => { server.connections++; socket.destroy(); });
     server.listen(0, '127.0.0.1', () => resolve(server));
-}))""",
+})""",
     )
 
 private fun publicationRequests(server: JsAny): String = js("server.requests.join(',')")
